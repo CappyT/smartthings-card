@@ -20,9 +20,22 @@ const ROLES = {
   "sensor.completion_time": "completion",
   "sensor.detergent_level": "detergent",
   "sensor.softener_level": "softener",
+  "sensor.machine_state": "machineState",
+  "sensor.progress": "jobState",
+  "sensor.finish_time": "completion",
+  "time.delay_finish_at": "delayEnd",
   "select.operating_state": "operating",
+  "select.cycle": "cycle",
   "select.washer_cycle": "cycle",
   "select.dryer_cycle": "cycle",
+  "select.wash_temperature": "temperature",
+  "select.spin_speed": "spin",
+  "select.rinse_cycles": "rinse",
+  "select.washer_dry_level": "dryLevel",
+  "select.dryer_dry_level": "dryLevel",
+  "select.dry_time": "dryingTime",
+  "select.detergent_quantity": "detergentAmount",
+  "select.softener_quantity": "softenerAmount",
   "select.water_temperature": "temperature",
   "select.spin_level": "spin",
   "select.dry_level": "dryLevel",
@@ -36,7 +49,12 @@ const ROLES = {
   "switch.auto_cycle_link": "autoCycleLink",
   "binary_sensor.remote_control": "remote",
   "binary_sensor.child_lock": "childLock",
+  "button.start": "start",
+  "button.pause": "pause",
+  "button.stop": "stop",
 };
+
+const INTEGRATIONS = ["smartthings", "localthings"];
 
 const PHASES = {
   washer: [
@@ -92,6 +110,26 @@ const I18N = {
     detergentAmount: "Detergent amount", softenerAmount: "Softener amount",
     device: "Device settings", close: "Close",
   },
+  fr: {
+    washer: "Lave-linge", dryer: "Sèche-linge",
+    wash: "Lavage", rinse: "Rinçage", spin: "Essorage",
+    dry: "Séchage", cool: "Refroidissement", wrinkle: "Anti-froissage",
+    running: "En cours", paused: "En pause", ready: "Prêt", finished: "Terminé",
+    delayed: "Départ différé", unavailable: "Indisponible",
+    start: "Démarrer", resume: "Reprendre", pause: "Pause", stop: "Arrêter",
+    ends_at: "Fin à", left: "restantes",
+    remote_off: "La commande à distance est désactivée. Activez-la sur l’appareil pour le contrôler.",
+    child_lock: "Verrouillage enfant activé",
+    program: "Programme", options: "Options", supplies: "Produits",
+    locked_running: "Modification impossible pendant un cycle",
+    temperature: "Température", spinLevel: "Essorage", rinseCount: "Rinçages",
+    dryLevel: "Niveau de séchage", dryingTime: "Durée de séchage",
+    delayEnd: "Fin différée", off: "Désactivé", in: "dans",
+    bubbleSoak: "Trempage intensif", wrinklePrevent: "Anti-froissage", autoCycleLink: "Liaison automatique des cycles",
+    detergent: "Lessive", softener: "Adoucissant",
+    detergentAmount: "Dose de lessive", softenerAmount: "Dose d’adoucissant",
+    device: "Paramètres de l’appareil", close: "Fermer",
+  },
 };
 
 const OPTION_TILES = {
@@ -124,27 +162,68 @@ function resolveDevice(hass, config) {
   return hass.entities?.[config.entity]?.device_id;
 }
 
+function operationRole(option) {
+  return option === "run" ? "start" : option;
+}
+
+function canOperate(appliance, option) {
+  if (!appliance.available) return false;
+  const role = operationRole(option);
+  if (option === "stop" && appliance.platform === "localthings" && appliance.ents.stop) return true;
+  return appliance.remoteOn && (appliance.ents.operating || appliance.ents[role]);
+}
+
+function operationCall(appliance, option) {
+  if (appliance.ents.operating) {
+    return {
+      domain: "select",
+      service: "select_option",
+      data: { entity_id: appliance.ents.operating.entity_id, option },
+    };
+  }
+  return {
+    domain: "button",
+    service: "press",
+    data: { entity_id: appliance.ents[operationRole(option)].entity_id },
+  };
+}
+
 // Snapshot of the appliance: role -> state object, plus derived status.
 function readAppliance(hass, config) {
   const deviceId = resolveDevice(hass, config);
   const device = deviceId ? hass.devices?.[deviceId] : undefined;
   const ents = {};
   for (const entry of Object.values(hass.entities || {})) {
-    if (entry.device_id !== deviceId || entry.platform !== "smartthings") continue;
-    const role = ROLES[`${entry.entity_id.split(".")[0]}.${entry.translation_key}`];
+    if (entry.device_id !== deviceId || !INTEGRATIONS.includes(entry.platform)) continue;
+    const domain = entry.entity_id.split(".")[0];
+    const translationKey = entry.translation_key;
+    let role = ROLES[`${domain}.${translationKey}`];
+    if (
+      entry.platform === "localthings" &&
+      domain === "select" &&
+      /^(washer|dryer)_cycle(?:_|$)/.test(translationKey)
+    ) {
+      role = "cycle";
+    }
     const stateObj = hass.states[entry.entity_id];
     if (role && stateObj && !ents[role]) ents[role] = stateObj;
   }
+  const platform = Object.values(hass.entities || {}).find(
+    (entry) => entry.device_id === deviceId && INTEGRATIONS.includes(entry.platform),
+  )?.platform;
   const kind =
     ents.machineState?.entity_id && hass.entities[ents.machineState.entity_id].translation_key.startsWith("dryer")
       ? "dryer"
-      : ents.cycle && hass.entities[ents.cycle.entity_id].translation_key === "dryer_cycle"
+      : ents.cycle && hass.entities[ents.cycle.entity_id].translation_key.startsWith("dryer")
         ? "dryer"
-        : "washer";
-  const lang = (hass.locale?.language || hass.language || "en").startsWith("it") ? "it" : "en";
+        : ents.dryLevel || (ents.dryingTime && !ents.temperature && !ents.spin)
+          ? "dryer"
+          : "washer";
+  const locale = (hass.locale?.language || hass.language || "en").toLowerCase();
+  const lang = locale.startsWith("it") ? "it" : locale.startsWith("fr") ? "fr" : "en";
   const t = (k) => I18N[lang][k] ?? I18N.en[k] ?? k;
 
-  const machine = ents.machineState?.state;
+  const machine = ents.machineState?.state === "active" ? "run" : ents.machineState?.state;
   const job = ents.jobState?.state;
   const available = machine !== undefined && machine !== "unavailable";
   const running = machine === "run";
@@ -172,7 +251,7 @@ function readAppliance(hass, config) {
   else status = t("ready");
 
   return {
-    deviceId, device, ents, kind, lang, t, machine, job, available, running, paused, active,
+    deviceId, device, ents, kind, lang, t, machine, job, available, running, paused, active, platform,
     delayed, phases, phaseIndex, finished, remainingMin, endsAt, status,
     remoteOn: ents.remote ? ents.remote.state === "on" : true,
     name: device?.name_by_user || device?.name || t(kind),
@@ -187,7 +266,7 @@ function formatDuration(min) {
 }
 
 function formatClock(hass, date) {
-  return date.toLocaleTimeString(hass.locale?.language || undefined, { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleTimeString(hass.locale?.language || hass.language || undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 function optionLabel(hass, role, stateObj, option) {
@@ -213,7 +292,11 @@ class SmartThingsLaundryCard extends HTMLElement {
   static getConfigForm() {
     return {
       schema: [
-        { name: "device_id", required: true, selector: { device: { integration: "smartthings" } } },
+        {
+          name: "device_id",
+          required: true,
+          selector: { device: { filter: INTEGRATIONS.map((integration) => ({ integration })) } },
+        },
         { name: "name", selector: { text: {} } },
       ],
     };
@@ -221,7 +304,9 @@ class SmartThingsLaundryCard extends HTMLElement {
 
   static getStubConfig(hass) {
     const entry = Object.values(hass.entities || {}).find(
-      (e) => e.platform === "smartthings" && ["washer_machine_state", "dryer_machine_state"].includes(e.translation_key),
+      (e) =>
+        INTEGRATIONS.includes(e.platform) &&
+        ["washer_machine_state", "dryer_machine_state", "machine_state"].includes(e.translation_key),
     );
     return { device_id: entry?.device_id || "" };
   }
@@ -272,7 +357,7 @@ class SmartThingsLaundryCard extends HTMLElement {
     }
     const name = this._config.name || a.name;
     const secondary = a.active && a.remainingMin != null ? `${a.status} · ${formatDuration(a.remainingMin)}` : a.status;
-    const canToggle = a.available && a.remoteOn && a.active && a.ents.operating;
+    const canToggle = a.active && canOperate(a, a.running ? "pause" : "run");
     const segments = a.phases
       .map((_, i) => `<span class="seg ${i < a.phaseIndex ? "done" : i === a.phaseIndex ? "now" : ""}"></span>`)
       .join("");
@@ -314,10 +399,8 @@ class SmartThingsLaundryCard extends HTMLElement {
     if (action === "toggle") {
       ev.stopPropagation();
       const a = readAppliance(this._hass, this._config);
-      this._hass.callService("select", "select_option", {
-        entity_id: a.ents.operating.entity_id,
-        option: a.running ? "pause" : "run",
-      });
+      const call = operationCall(a, a.running ? "pause" : "run");
+      this._hass.callService(call.domain, call.service, call.data);
       return;
     }
     this._openDialog();
@@ -345,6 +428,7 @@ class SmartThingsLaundryDialog extends HTMLElement {
     this._busy = null;
     this._error = null;
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
+    this.shadowRoot.addEventListener("change", (ev) => this._onChange(ev));
     this._onKey = (ev) => ev.key === "Escape" && this.close();
     this._onPop = () => this._dismiss();
   }
@@ -403,7 +487,6 @@ class SmartThingsLaundryDialog extends HTMLElement {
   _template(a, name) {
     const { t } = a;
     const locked = a.active || !a.available;
-    const ctlDisabled = !a.available || !a.remoteOn || !a.ents.operating;
     return `
         <div class="header">
           <button class="icon-btn" data-action="close" title="${esc(t("close"))}"><ha-icon icon="mdi:close"></ha-icon></button>
@@ -417,7 +500,7 @@ class SmartThingsLaundryDialog extends HTMLElement {
           ${this._hero(a)}
           ${a.active ? this._stepper(a) : ""}
           <div class="controls">
-            ${this._controlButtons(a, ctlDisabled)}
+            ${this._controlButtons(a)}
           </div>
           ${a.available && !a.remoteOn ? `<div class="banner"><ha-icon icon="mdi:remote-off"></ha-icon><span>${esc(t("remote_off"))}</span></div>` : ""}
           ${a.ents.childLock?.state === "on" ? `<div class="banner soft"><ha-icon icon="mdi:lock"></ha-icon><span>${esc(t("child_lock"))}</span></div>` : ""}
@@ -471,17 +554,17 @@ class SmartThingsLaundryDialog extends HTMLElement {
       .join('<div class="step-line"></div>')}</div>`;
   }
 
-  _controlButtons(a, disabled) {
+  _controlButtons(a) {
     const { t } = a;
     const busy = (k) => (this._busy === k ? " busy" : "");
     const main = a.running
       ? { opt: "pause", icon: "mdi:pause", label: t("pause") }
       : { opt: "run", icon: "mdi:play", label: a.paused ? t("resume") : t("start") };
     return `
-      <button class="ctl primary${busy(main.opt)}" data-action="operate" data-option="${main.opt}" ${disabled ? "disabled" : ""}>
+      <button class="ctl primary${busy(main.opt)}" data-action="operate" data-option="${main.opt}" ${canOperate(a, main.opt) ? "" : "disabled"}>
         <ha-icon icon="${main.icon}"></ha-icon><span>${esc(main.label)}</span>
       </button>
-      <button class="ctl${busy("stop")}" data-action="operate" data-option="stop" ${disabled || !a.active ? "disabled" : ""}>
+      <button class="ctl${busy("stop")}" data-action="operate" data-option="stop" ${!a.active || !canOperate(a, "stop") ? "disabled" : ""}>
         <ha-icon icon="mdi:stop"></ha-icon><span>${esc(t("stop"))}</span>
       </button>`;
   }
@@ -525,6 +608,7 @@ class SmartThingsLaundryDialog extends HTMLElement {
         const isOn = domain === "switch" && s.state === "on";
         let value;
         if (domain === "switch") value = isOn ? "On" : "Off";
+        else if (domain === "time") value = unavailable ? "-" : s.state.slice(0, 5);
         else if (tile.role === "delayEnd") value = Number(s.state) > 0 ? formatDuration(Number(s.state)) : a.t("off");
         else if (domain === "number") value = s.state;
         else value = unavailable ? "-" : optionLabel(this._hass, tile.role, s, s.state);
@@ -549,6 +633,9 @@ class SmartThingsLaundryDialog extends HTMLElement {
   _optionPanel(a, tile, s) {
     const domain = s.entity_id.split(".")[0];
     if (domain === "select") return this._pills(a, tile.role, s, s.attributes.options || []);
+    if (domain === "time") {
+      return `<div class="stepper-ctl"><input class="time-input" type="time" data-action="set-time" data-role="${tile.role}" value="${esc(s.state.slice(0, 5))}"></div>`;
+    }
     const min = Number(s.attributes.min ?? 0);
     const max = Number(s.attributes.max ?? 100);
     const step = tile.role === "delayEnd" ? DELAY_STEP : Number(s.attributes.step ?? 1);
@@ -600,6 +687,16 @@ class SmartThingsLaundryDialog extends HTMLElement {
     this._render(true);
   }
 
+  _onChange(ev) {
+    const el = ev.target.closest('[data-action="set-time"]');
+    if (!el || !el.value) return;
+    const a = readAppliance(this._hass, this.config);
+    this._call(el.dataset.role, "time", "set_value", {
+      entity_id: a.ents[el.dataset.role].entity_id,
+      time: el.value,
+    });
+  }
+
   _onClick(ev) {
     const el = ev.target.closest("[data-action]");
     if (!el || el.disabled) return;
@@ -615,7 +712,10 @@ class SmartThingsLaundryDialog extends HTMLElement {
         window.dispatchEvent(new CustomEvent("location-changed"));
         break;
       case "operate":
-        this._call(option, "select", "select_option", { entity_id: a.ents.operating.entity_id, option });
+        {
+          const call = operationCall(a, option);
+          this._call(option, call.domain, call.service, call.data);
+        }
         break;
       case "expand":
         this._open = this._open === role ? null : role;
@@ -727,6 +827,7 @@ const DIALOG_CSS = `
   .tile-value { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .stepper-ctl { display: flex; align-items: center; justify-content: center; gap: 24px; margin-top: 12px; }
+  .time-input { font: inherit; color: inherit; padding: 8px; border: 1px solid var(--divider-color); border-radius: 8px; background: transparent; }
   .round { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
     background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
   .round:disabled { opacity: .38; }
