@@ -92,6 +92,26 @@ const I18N = {
     detergentAmount: "Detergent amount", softenerAmount: "Softener amount",
     device: "Device settings", close: "Close",
   },
+  fr: {
+    washer: "Lave-linge", dryer: "Sèche-linge",
+    wash: "Lavage", rinse: "Rinçage", spin: "Essorage",
+    dry: "Séchage", cool: "Refroidissement", wrinkle: "Anti-froissage",
+    running: "En cours", paused: "En pause", ready: "Prêt", finished: "Terminé",
+    delayed: "Départ différé", unavailable: "Indisponible",
+    start: "Démarrer", resume: "Reprendre", pause: "Pause", stop: "Arrêter",
+    ends_at: "Fin à", left: "restantes",
+    remote_off: "La commande à distance est désactivée. Activez-la sur l’appareil pour le contrôler.",
+    child_lock: "Verrouillage enfant activé",
+    program: "Programme", options: "Options", supplies: "Produits",
+    locked_running: "Modification impossible pendant un cycle",
+    temperature: "Température", spinLevel: "Essorage", rinseCount: "Rinçages",
+    dryLevel: "Niveau de séchage", dryingTime: "Durée de séchage",
+    delayEnd: "Fin différée", off: "Désactivé", in: "dans",
+    bubbleSoak: "Trempage intensif", wrinklePrevent: "Anti-froissage", autoCycleLink: "Liaison automatique des cycles",
+    detergent: "Lessive", softener: "Adoucissant",
+    detergentAmount: "Dose de lessive", softenerAmount: "Dose d’adoucissant",
+    device: "Paramètres de l’appareil", close: "Fermer",
+  },
 };
 
 const OPTION_TILES = {
@@ -141,7 +161,8 @@ function readAppliance(hass, config) {
       : ents.cycle && hass.entities[ents.cycle.entity_id].translation_key === "dryer_cycle"
         ? "dryer"
         : "washer";
-  const lang = (hass.locale?.language || hass.language || "en").startsWith("it") ? "it" : "en";
+  const locale = (hass.locale?.language || hass.language || "en").toLowerCase();
+  const lang = locale.startsWith("it") ? "it" : locale.startsWith("fr") ? "fr" : "en";
   const t = (k) => I18N[lang][k] ?? I18N.en[k] ?? k;
 
   const machine = ents.machineState?.state;
