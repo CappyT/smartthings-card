@@ -11,12 +11,13 @@ customElements.define("ha-icon", class extends HTMLElement{connectedCallback(){t
 </script>
 <script type="module" src="../smartthings-laundry-card.js"></script>
 </head><body>
-<div id="w"></div><div id="d"></div><div id="w2"></div>
+<div id="w"></div><div id="d"></div><div id="l"></div><div id="w2"></div>
 <script type="module">
 const now=Date.now();
 function st(id,state,attrs={}){return {entity_id:id,state,attributes:attrs}}
 const S={}, E={};
 function add(dev,id,tk,state,attrs){S[id]=st(id,state,attrs);E[id]={entity_id:id,device_id:dev,platform:"smartthings",translation_key:tk}}
+function addLocal(dev,id,tk,state,attrs){S[id]=st(id,state,attrs);E[id]={entity_id:id,device_id:dev,platform:"localthings",translation_key:tk}}
 add("W","sensor.w_ms","washer_machine_state","run");add("W","sensor.w_js","washer_job_state","rinse");
 add("W","sensor.w_ct","completion_time",new Date(now+83*60000).toISOString());
 add("W","select.w_op","operating_state","run",{options:["run","pause","stop"]});
@@ -36,13 +37,28 @@ add("D","select.d_dt","drying_time","0",{options:["0"]});
 add("D","number.d_de","delay_end","120",{min:0,max:1440,step:1});
 add("D","switch.d_wp","wrinkle_prevent","on");add("D","switch.d_acl","auto_cycle_link","off");
 add("D","binary_sensor.d_rc","remote_control","off");
-const hass={states:S,entities:E,devices:{W:{name:"Lavatrice"},D:{name:"Asciugatrice"}},language:"it",locale:{language:"it"},
+addLocal("L","sensor.l_ms","machine_state","active");
+addLocal("L","sensor.l_progress","progress","rinse");
+addLocal("L","sensor.l_finish","finish_time",new Date(now+42*60000).toISOString());
+addLocal("L","button.l_start","start","unknown");
+addLocal("L","button.l_pause","pause","unknown");
+addLocal("L","button.l_stop","stop","unknown");
+addLocal("L","select.l_cycle","washer_cycle_table_02","cotton",{options:["cotton","quick_wash","rinse_spin"]});
+addLocal("L","select.l_temp","wash_temperature","40",{options:["cold","30","40","60"]});
+addLocal("L","select.l_spin","spin_speed","1200",{options:["no_spin","800","1200"]});
+addLocal("L","time.l_delay","delay_finish_at","22:15:00");
+addLocal("L","binary_sensor.l_rc","remote_control","on");
+const hass={states:S,entities:E,devices:{W:{name:"Lavatrice"},D:{name:"Asciugatrice"},L:{name:"LocalThings washer"}},language:"it",locale:{language:"it"},
  formatEntityState:(s,v)=>(v??s.state).replace(/_/g," "),
  callService:async(d,sv,data)=>{console.log("CALL",d,sv,JSON.stringify(data)); if(data.entity_id==="select.d_op") throw new Error("Can only be updated when remote control is enabled");
    const s=S[data.entity_id]; if(sv==="select_option") s.state=data.option; if(sv==="set_value") s.state=String(data.value); if(sv==="toggle") s.state=s.state==="on"?"off":"on";
+   if(sv==="press"&&data.entity_id==="button.l_pause") S["sensor.l_ms"].state="pause";
+   if(sv==="press"&&data.entity_id==="button.l_start") S["sensor.l_ms"].state="active";
+   if(sv==="press"&&data.entity_id==="button.l_stop") S["sensor.l_ms"].state="idle";
+   if(d==="time"&&sv==="set_value") S[data.entity_id].state=`${data.time}:00`;
    if(data.entity_id==="select.w_op") S["sensor.w_ms"].state=data.option;
    const h={...hass,states:{...S}}; window.cards.forEach(c=>c.hass=h);}};
 await customElements.whenDefined("smartthings-laundry-card");
 window.cards=[];
-for (const [el,dev] of [["w","W"],["d","D"]]) {const c=document.createElement("smartthings-laundry-card");c.setConfig({device_id:dev});c.hass=hass;document.getElementById(el).appendChild(c);cards.push(c);}
+for (const [el,dev] of [["w","W"],["d","D"],["l","L"]]) {const c=document.createElement("smartthings-laundry-card");c.setConfig({device_id:dev});c.hass=hass;document.getElementById(el).appendChild(c);cards.push(c);}
 </script></body></html>
