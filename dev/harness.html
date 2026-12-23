@@ -6,17 +6,18 @@ ha-card{display:block;background:var(--card-background-color);border-radius:12px
 </style>
 <script>
 customElements.define("ha-card", class extends HTMLElement{});
-const MAP={"mdi:washing-machine":"W","mdi:tumble-dryer":"D","mdi:play":"▶","mdi:pause":"⏸","mdi:stop":"■","mdi:close":"✕","mdi:cog-outline":"⚙","mdi:chevron-down":"⌄","mdi:minus":"−","mdi:plus":"+","mdi:check":"✓"};
+const MAP={"mdi:washing-machine":"W","mdi:tumble-dryer":"D","mdi:stove":"O","mdi:play":"▶","mdi:pause":"⏸","mdi:stop":"■","mdi:close":"✕","mdi:cog-outline":"⚙","mdi:chevron-down":"⌄","mdi:minus":"−","mdi:plus":"+","mdi:check":"✓"};
 customElements.define("ha-icon", class extends HTMLElement{connectedCallback(){this.style.cssText+="width:24px;height:24px;display:inline-grid;place-items:center;font-size:14px";this.textContent=MAP[this.getAttribute("icon")]||"●"}});
 </script>
 <script type="module" src="../smartthings-laundry-card.js"></script>
 </head><body>
-<div id="w"></div><div id="d"></div><div id="w2"></div>
+<div id="w"></div><div id="d"></div><div id="lw"></div><div id="lo"></div>
 <script type="module">
 const now=Date.now();
 function st(id,state,attrs={}){return {entity_id:id,state,attributes:attrs}}
 const S={}, E={};
-function add(dev,id,tk,state,attrs){S[id]=st(id,state,attrs);E[id]={entity_id:id,device_id:dev,platform:"smartthings",translation_key:tk}}
+function add(dev,id,tk,state,attrs,platform="smartthings"){S[id]=st(id,state,attrs);E[id]={entity_id:id,device_id:dev,platform,translation_key:tk}}
+const addLocal=(dev,id,tk,state,attrs)=>add(dev,id,tk,state,attrs,"localthings");
 add("W","sensor.w_ms","washer_machine_state","run");add("W","sensor.w_js","washer_job_state","rinse");
 add("W","sensor.w_ct","completion_time",new Date(now+83*60000).toISOString());
 add("W","select.w_op","operating_state","run",{options:["run","pause","stop"]});
@@ -36,13 +37,43 @@ add("D","select.d_dt","drying_time","0",{options:["0"]});
 add("D","number.d_de","delay_end","120",{min:0,max:1440,step:1});
 add("D","switch.d_wp","wrinkle_prevent","on");add("D","switch.d_acl","auto_cycle_link","off");
 add("D","binary_sensor.d_rc","remote_control","off");
-const hass={states:S,entities:E,devices:{W:{name:"Lavatrice"},D:{name:"Asciugatrice"}},language:"it",locale:{language:"it"},
- formatEntityState:(s,v)=>(v??s.state).replace(/_/g," "),
+// LocalThings washer (DA_WM_TP2_20_COMMON), waiting for its delayed start
+addLocal("LW","sensor.lw_ms","machine_state","active");addLocal("LW","sensor.lw_p","progress","delaywash");
+addLocal("LW","sensor.lw_ft","finish_time",new Date(now+94*60000).toISOString());addLocal("LW","sensor.lw_cm","completion_minutes","94",{unit_of_measurement:"min"});
+addLocal("LW","select.lw_cy","washer_cycle_table_02","21",{options:["1c","21","1b","24"]});
+addLocal("LW","select.lw_t","wash_temperature","30",{options:["cold","20","30","40"]});
+addLocal("LW","select.lw_s","spin_speed","1000",{options:["rinse_hold","no_spin","400","800","1000","1200"]});
+addLocal("LW","select.lw_r","rinse_cycles","3",{options:["0","1","2","3","4","5"]});
+addLocal("LW","number.lw_de","delay_end_hours","1.56666666666667",{min:0,max:24,step:1,unit_of_measurement:"h"});
+addLocal("LW","switch.lw_b","bubble_soak","off",{course_supported:false});addLocal("LW","switch.lw_pw","pre_wash","off",{course_supported:true});addLocal("LW","switch.lw_i","intensive","off",{course_supported:true});
+for (const b of ["start","pause","stop"]) addLocal("LW",`button.lw_${b}`,b,"unknown");
+addLocal("LW","binary_sensor.lw_rc","remote_control","on");addLocal("LW","binary_sensor.lw_cl","child_lock","on",{device_class:"lock"});
+addLocal("LW","binary_sensor.lw_dl","detergent_low","on",{device_class:"problem"});addLocal("LW","binary_sensor.lw_sl","softener_low","off",{device_class:"problem"});
+// LocalThings dual oven (TP1X_DA-KS-OVEN-0107X): main cavity cooking, lower cavity idle
+for (const [d,modes] of [["LO",["no_operation","Autocook","convection","Top Heat Pluse Convection","Conventional","Large Grill","Clean Air Pyro"]],["LL",["no_operation","Lower Convection","Lower Bottom"]]]) {
+  const on=d==="LO", p=d.toLowerCase();
+  addLocal(d,`sensor.${p}_ms`,"machine_state",on?"active":"idle");addLocal(d,`sensor.${p}_cs`,"oven_state",on?"preheat":"ready");
+  addLocal(d,`sensor.${p}_ft`,"finish_time",on?new Date(now+35*60000).toISOString():"unknown");
+  addLocal(d,`sensor.${p}_ct`,"current_temp_c",on?"144":"unknown",{unit_of_measurement:"°C"});
+  addLocal(d,`select.${p}_m`,"oven_mode",on?"Top Heat Pluse Convection":"no_operation",{options:modes});
+  addLocal(d,`number.${p}_sp`,"oven_setpoint",on?"210":"unknown",{min:30,max:270,step:5,unit_of_measurement:"°C"});
+  addLocal(d,`number.${p}_t`,"cook_time",on?"35":"0",{min:0,max:1439,step:1,unit_of_measurement:"min"});
+  addLocal(d,`button.${p}_start`,"start_cooking","unknown");addLocal(d,`button.${p}_stop`,"stop","unknown");
+}
+addLocal("LL","binary_sensor.ll_div","divider","on");
+addLocal("LO","switch.lo_lamp","lamp","off");addLocal("LO","switch.lo_sound","sound","off");addLocal("LO","switch.lo_fp","fast_preheat","off");
+addLocal("LO","binary_sensor.lo_door","door_open","off",{device_class:"door"});
+addLocal("LO","binary_sensor.lo_rc","remote_control","on");addLocal("LO","binary_sensor.lo_cl","child_lock","on",{device_class:"lock"});
+const lang=new URLSearchParams(location.search).get("lang")||"it";
+const hass={states:S,entities:E,devices:{W:{name:"Lavatrice"},D:{name:"Asciugatrice"},LW:{name:"Machine à laver"},LO:{name:"Samsung Oven Main oven"},LL:{name:"Samsung Oven Lower oven",via_device_id:"LO"}},language:lang,locale:{language:lang},
+ // As in Home Assistant, a state without a translation comes back raw.
+ formatEntityState:(s,v)=>{const o=v??s.state; return /^[a-z_]+$/.test(o)?o.replace(/_/g," "):o},
  callService:async(d,sv,data)=>{console.log("CALL",d,sv,JSON.stringify(data)); if(data.entity_id==="select.d_op") throw new Error("Can only be updated when remote control is enabled");
    const s=S[data.entity_id]; if(sv==="select_option") s.state=data.option; if(sv==="set_value") s.state=String(data.value); if(sv==="toggle") s.state=s.state==="on"?"off":"on";
    if(data.entity_id==="select.w_op") S["sensor.w_ms"].state=data.option;
-   const h={...hass,states:{...S}}; window.cards.forEach(c=>c.hass=h);}};
+   window.refresh();}};
+window.S=S; window.E=E; window.refresh=()=>{const h={...hass,states:{...S}}; window.cards.forEach(c=>c.hass=h);};
 await customElements.whenDefined("smartthings-laundry-card");
 window.cards=[];
-for (const [el,dev] of [["w","W"],["d","D"]]) {const c=document.createElement("smartthings-laundry-card");c.setConfig({device_id:dev});c.hass=hass;document.getElementById(el).appendChild(c);cards.push(c);}
+for (const [el,dev] of [["w","W"],["d","D"],["lw","LW"],["lo","LO"]]) {const c=document.createElement("smartthings-laundry-card");c.setConfig({device_id:dev});c.hass=hass;document.getElementById(el).appendChild(c);cards.push(c);}
 </script></body></html>
