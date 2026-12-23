@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 /*
- * SmartThings laundry card: Samsung washer and dryer (DA_WM_TP2_20_COMMON)
- * exposed by the SmartThings integration. Tile on the dashboard, more-info
+ * SmartThings laundry card: Samsung washer, dryer and oven exposed by the
+ * SmartThings or LocalThings (mbillow/localthings) integration. Tile on the dashboard, more-info
  * style dialog with the essential controls.
  *
  *   type: custom:smartthings-laundry-card
  *   device_id: <device id>        # or: entity: <any entity of the appliance>
  *   name: Lavatrice               # optional
+ *   ignore_remote_control: true   # optional, see README
  */
 
 const VERSION = "1.2.0";
 
 // Entities are found by translation_key, entity_ids differ per device.
-const ROLES = {
+const SMARTTHINGS_ROLES = {
   "sensor.washer_machine_state": "machineState",
   "sensor.dryer_machine_state": "machineState",
   "sensor.washer_job_state": "jobState",
@@ -38,16 +39,81 @@ const ROLES = {
   "binary_sensor.child_lock": "childLock",
 };
 
+const LOCALTHINGS_ROLES = {
+  "sensor.machine_state": "machineState",
+  "sensor.progress": "jobState",
+  "sensor.finish_time": "completion",
+  "sensor.completion_minutes": "remaining",
+  "binary_sensor.detergent_low": "detergent",
+  "binary_sensor.softener_low": "softener",
+  "button.start": "startButton",
+  "button.pause": "pauseButton",
+  "button.stop": "stopButton",
+  "select.cycle": "cycle",
+  "select.wash_temperature": "temperature",
+  "select.spin_speed": "spin",
+  "select.rinse_cycles": "rinse",
+  "select.soil_level": "soilLevel",
+  "select.washer_dry_level": "dryLevel",
+  "select.dryer_dry_level": "dryLevel",
+  "select.dry_time": "dryingTime",
+  "select.detergent_quantity": "detergentAmount",
+  "select.softener_quantity": "softenerAmount",
+  "number.delay_end_hours": "delayEnd",
+  "number.delay_start_hours": "delayStart",
+  "switch.bubble_soak": "bubbleSoak",
+  "switch.pre_wash": "preWash",
+  "switch.intensive": "intensive",
+  "switch.wrinkle_prevent": "wrinklePrevent",
+  "binary_sensor.remote_control": "remote",
+  "binary_sensor.child_lock": "childLock",
+  // Oven
+  "sensor.oven_state": "ovenState",
+  "sensor.current_temp_c": "currentTemp",
+  "select.oven_mode": "cycle",
+  "number.oven_setpoint": "setpoint",
+  "number.cook_time": "cookTime",
+  "button.start_cooking": "startButton",
+  "switch.fast_preheat": "fastPreheat",
+  "switch.natural_steam": "naturalSteam",
+  "switch.lamp": "lamp",
+  "switch.sound": "sound",
+  "binary_sensor.door_open": "door",
+  "binary_sensor.divider": "divider",
+};
+
+const ROLES = { smartthings: SMARTTHINGS_ROLES, localthings: LOCALTHINGS_ROLES };
+
+function roleOf(entry) {
+  const roles = ROLES[entry.platform];
+  if (!roles || !entry.translation_key) return undefined;
+  const domain = entry.entity_id.split(".")[0];
+  // LocalThings names the cycle select after the course table of the model,
+  // e.g. washer_cycle_table_02 or dryer_cycle_table_03_dv8000ck.
+  if (entry.platform === "localthings" && domain === "select" && /^(washer|dryer)_cycle/.test(entry.translation_key)) return "cycle";
+  return roles[`${domain}.${entry.translation_key}`];
+}
+
+// LocalThings machine states, mapped to the SmartThings ones.
+const MACHINE_STATES = { active: "run", idle: "stop" };
+
 const PHASES = {
   washer: [
-    { key: "wash", icon: "mdi:water", states: ["weight_sensing", "pre_wash", "wash", "ai_wash", "air_wash", "freeze_protection"] },
+    { key: "wash", icon: "mdi:water", states: ["weight_sensing", "pre_wash", "wash", "ai_wash", "air_wash", "freeze_protection",
+      "weightsensing", "laundrysensing", "predrain", "prewash", "airwashing", "steaming"] },
     { key: "rinse", icon: "mdi:water-sync", states: ["rinse", "ai_rinse"] },
-    { key: "spin", icon: "mdi:rotate-right", states: ["spin", "ai_spin", "drying", "cooling", "wrinkle_prevent"] },
+    { key: "spin", icon: "mdi:rotate-right", states: ["spin", "ai_spin", "drying", "cooling", "wrinkle_prevent",
+      "aidrying", "dryingwithdooropen", "sanitizing"] },
   ],
   dryer: [
-    { key: "dry", icon: "mdi:heat-wave", states: ["weight_sensing", "drying", "ai_drying", "dehumidifying", "continuous_dehumidifying", "refreshing", "sanitizing", "internal_care"] },
+    { key: "dry", icon: "mdi:heat-wave", states: ["weight_sensing", "drying", "ai_drying", "dehumidifying", "continuous_dehumidifying", "refreshing", "sanitizing", "internal_care",
+      "weightsensing", "laundrysensing", "aidrying", "dryingwithdooropen", "airwashing", "steaming"] },
     { key: "cool", icon: "mdi:snowflake", states: ["cooling"] },
     { key: "wrinkle", icon: "mdi:tshirt-crew-outline", states: ["wrinkle_prevent"] },
+  ],
+  oven: [
+    { key: "preheat", icon: "mdi:thermometer-chevron-up", states: ["preheat"] },
+    { key: "cook", icon: "mdi:pot-steam", states: ["cooking"] },
   ],
 };
 
@@ -61,6 +127,7 @@ const I18N = {
     start: "Avvia", resume: "Riprendi", pause: "Pausa", stop: "Stop",
     ends_at: "Termina alle", left: "rimanenti",
     remote_off: "Controllo remoto disattivato. Attivalo sull'apparecchio per comandarlo.",
+    remote_off_stop: "Controllo remoto disattivato: puoi solo fermare il ciclo. Attivalo sull'apparecchio per gli altri comandi.",
     child_lock: "Blocco bambini attivo",
     program: "Programma", options: "Opzioni", supplies: "Detersivi",
     locked_running: "Non modificabile durante il ciclo",
@@ -71,6 +138,11 @@ const I18N = {
     detergent: "Detersivo", softener: "Ammorbidente",
     detergentAmount: "Dose detersivo", softenerAmount: "Dose ammorbidente",
     device: "Impostazioni dispositivo", close: "Chiudi",
+    oven: "Forno", preheat: "Preriscaldamento", cook: "Cottura", mode: "Modalità di cottura",
+    setpoint: "Temperatura", cookTime: "Durata cottura", no_timer: "Senza timer", fastPreheat: "Preriscaldamento rapido",
+    naturalSteam: "Vapore naturale", lamp: "Luce", sound: "Suono", door_open: "Porta aperta",
+    pick_mode: "Scegli una modalità di cottura per avviare il forno.", upper: "Alto", lower: "Basso", soilLevel: "Grado di sporco", preWash: "Prelavaggio", intensive: "Intensivo",
+    delayStart: "Partenza ritardata",
   },
   en: {
     washer: "Washer", dryer: "Dryer",
@@ -81,6 +153,7 @@ const I18N = {
     start: "Start", resume: "Resume", pause: "Pause", stop: "Stop",
     ends_at: "Ends at", left: "left",
     remote_off: "Remote control is off. Enable it on the appliance to control it.",
+    remote_off_stop: "Remote control is off: you can only stop the cycle. Enable it on the appliance for the other controls.",
     child_lock: "Child lock on",
     program: "Program", options: "Options", supplies: "Supplies",
     locked_running: "Locked while a cycle runs",
@@ -91,6 +164,11 @@ const I18N = {
     detergent: "Detergent", softener: "Softener",
     detergentAmount: "Detergent amount", softenerAmount: "Softener amount",
     device: "Device settings", close: "Close",
+    oven: "Oven", preheat: "Preheating", cook: "Cooking", mode: "Cooking mode",
+    setpoint: "Temperature", cookTime: "Cook time", no_timer: "No timer", fastPreheat: "Fast preheat",
+    naturalSteam: "Natural steam", lamp: "Lamp", sound: "Sound", door_open: "Door open",
+    pick_mode: "Pick a cooking mode to start the oven.", upper: "Upper", lower: "Lower", soilLevel: "Soil level", preWash: "Pre-wash", intensive: "Intensive",
+    delayStart: "Delay start",
   },
   fr: {
     washer: "Lave-linge", dryer: "Sèche-linge",
@@ -101,6 +179,7 @@ const I18N = {
     start: "Démarrer", resume: "Reprendre", pause: "Pause", stop: "Arrêter",
     ends_at: "Fin à", left: "restantes",
     remote_off: "La commande à distance est désactivée. Activez-la sur l’appareil pour le contrôler.",
+    remote_off_stop: "La commande à distance est désactivée : seul l’arrêt est possible. Activez-la sur l’appareil pour les autres commandes.",
     child_lock: "Verrouillage enfant activé",
     program: "Programme", options: "Options", supplies: "Produits",
     locked_running: "Modification impossible pendant un cycle",
@@ -111,7 +190,37 @@ const I18N = {
     detergent: "Lessive", softener: "Adoucissant",
     detergentAmount: "Dose de lessive", softenerAmount: "Dose d’adoucissant",
     device: "Paramètres de l’appareil", close: "Fermer",
+    oven: "Four", preheat: "Préchauffage", cook: "Cuisson", mode: "Mode de cuisson",
+    setpoint: "Température", cookTime: "Temps de cuisson", no_timer: "Sans minuterie", fastPreheat: "Préchauffage rapide",
+    naturalSteam: "Vapeur naturelle", lamp: "Lampe", sound: "Son", door_open: "Porte ouverte",
+    pick_mode: "Choisissez un mode de cuisson pour lancer le four.", upper: "Haut", lower: "Bas", soilLevel: "Degré de salissure", preWash: "Prélavage", intensive: "Intensif",
+    delayStart: "Départ différé",
   },
+};
+
+// Oven modes LocalThings has no translation for: Home Assistant shows them raw.
+// With two cavities they start with "Upper " or "Lower ", which the tab says already.
+const OVEN_MODES = {
+  "Convection": { it: "Ventilato", en: "Convection", fr: "Chaleur tournante" },
+  "Top Convection": { it: "Calore superiore + ventola", en: "Top heat + convection", fr: "Voûte + chaleur tournante" },
+  "Convection Roast": { it: "Arrosto ventilato", en: "Convection roast", fr: "Rôtissage à chaleur tournante" },
+  "Convection Bake": { it: "Cottura ventilata", en: "Convection bake", fr: "Cuisson à chaleur tournante" },
+  "Bake": { it: "Statico", en: "Bake", fr: "Cuisson traditionnelle" },
+  "Broil": { it: "Grill", en: "Broil", fr: "Gril" },
+  "Keep Warm": { it: "Mantenimento in caldo", en: "Keep warm", fr: "Maintien au chaud" },
+  "Autocook": { it: "Cottura automatica", en: "Auto cook", fr: "Cuisson automatique" },
+  "Conventional": { it: "Statico", en: "Conventional", fr: "Convection naturelle" },
+  "Top Heat Pluse Convection": { it: "Calore superiore + ventola", en: "Top heat + convection", fr: "Voûte + chaleur tournante" },
+  "Bottom Heat Pluse Convection": { it: "Calore inferiore + ventola", en: "Bottom heat + convection", fr: "Sole + chaleur tournante" },
+  "Bottom": { it: "Calore inferiore", en: "Bottom heat", fr: "Sole" },
+  "Large Grill": { it: "Grill grande", en: "Large grill", fr: "Grand gril" },
+  "Small Grill": { it: "Grill piccolo", en: "Small grill", fr: "Petit gril" },
+  "Fan Grill": { it: "Grill ventilato", en: "Fan grill", fr: "Gril ventilé" },
+  "Eco Convection": { it: "Ventilato eco", en: "Eco convection", fr: "Chaleur tournante éco" },
+  "Defrost": { it: "Scongelamento", en: "Defrost", fr: "Décongélation" },
+  "Steam Clean": { it: "Pulizia a vapore", en: "Steam clean", fr: "Nettoyage vapeur" },
+  "Air Sousvide": { it: "Air Sous Vide", en: "Air Sous Vide", fr: "Air Sous Vide" },
+  "Clean Air Pyro": { it: "Pirolisi", en: "Pyrolytic clean", fr: "Pyrolyse" },
 };
 
 const OPTION_TILES = {
@@ -119,8 +228,13 @@ const OPTION_TILES = {
     { role: "temperature", icon: "mdi:thermometer-water", label: "temperature" },
     { role: "spin", icon: "mdi:rotate-right", label: "spinLevel" },
     { role: "rinse", icon: "mdi:water-sync", label: "rinseCount" },
+    { role: "soilLevel", icon: "mdi:liquid-spot", label: "soilLevel" },
+    { role: "dryLevel", icon: "mdi:water-percent", label: "dryLevel" },
     { role: "delayEnd", icon: "mdi:timer-sand", label: "delayEnd" },
+    { role: "delayStart", icon: "mdi:timer-sand", label: "delayStart" },
     { role: "bubbleSoak", icon: "mdi:chart-bubble", label: "bubbleSoak" },
+    { role: "preWash", icon: "mdi:washing-machine", label: "preWash" },
+    { role: "intensive", icon: "mdi:arm-flex", label: "intensive" },
     { role: "detergentAmount", icon: "mdi:cup-water", label: "detergentAmount" },
     { role: "softenerAmount", icon: "mdi:flower", label: "softenerAmount" },
   ],
@@ -128,53 +242,134 @@ const OPTION_TILES = {
     { role: "dryLevel", icon: "mdi:water-percent", label: "dryLevel" },
     { role: "dryingTime", icon: "mdi:timer-outline", label: "dryingTime" },
     { role: "delayEnd", icon: "mdi:timer-sand", label: "delayEnd" },
+    { role: "delayStart", icon: "mdi:timer-sand", label: "delayStart" },
     { role: "wrinklePrevent", icon: "mdi:tshirt-crew-outline", label: "wrinklePrevent" },
     { role: "autoCycleLink", icon: "mdi:link-variant", label: "autoCycleLink" },
   ],
+  oven: [
+    { role: "setpoint", icon: "mdi:thermometer", label: "setpoint" },
+    { role: "cookTime", icon: "mdi:timer-outline", label: "cookTime" },
+    { role: "fastPreheat", icon: "mdi:fire", label: "fastPreheat" },
+    { role: "naturalSteam", icon: "mdi:kettle-steam", label: "naturalSteam" },
+    { role: "lamp", icon: "mdi:lightbulb-outline", label: "lamp" },
+    { role: "sound", icon: "mdi:volume-high", label: "sound" },
+  ],
 };
 
-const ICON = { washer: "mdi:washing-machine", dryer: "mdi:tumble-dryer" };
-const DELAY_STEP = 60;
+// Can change while a cycle runs, unlike the cycle options.
+const LIVE_ROLES = ["detergentAmount", "softenerAmount", "setpoint", "cookTime", "lamp", "sound"];
+// Shown as a duration and stepped in minutes, whatever the unit of the entity.
+const DURATION_STEPS = { delayEnd: 60, delayStart: 60, cookTime: 5 };
+const COOK_TIME_PRESETS = [10, 20, 30, 45, 60, 90];
+const SETPOINT_PRESETS = { "°C": [100, 150, 180, 200, 220, 250], "°F": [200, 300, 350, 400, 425, 450] };
+
+const ICON = { washer: "mdi:washing-machine", dryer: "mdi:tumble-dryer", oven: "mdi:stove" };
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function languageOf(hass) {
+  const locale = (hass.locale?.language || hass.language || "en").toLowerCase();
+  return locale.startsWith("it") ? "it" : locale.startsWith("fr") ? "fr" : "en";
+}
 
 function resolveDevice(hass, config) {
   if (config.device_id) return config.device_id;
   return hass.entities?.[config.entity]?.device_id;
 }
 
-// Snapshot of the appliance: role -> state object, plus derived status.
-function readAppliance(hass, config) {
-  const deviceId = resolveDevice(hass, config);
-  const device = deviceId ? hass.devices?.[deviceId] : undefined;
+const isKnown = (stateObj) => !!stateObj && !["unknown", "unavailable"].includes(stateObj.state);
+
+function collectEntities(hass, deviceId) {
   const ents = {};
+  if (!deviceId) return ents;
   for (const entry of Object.values(hass.entities || {})) {
-    if (entry.device_id !== deviceId || entry.platform !== "smartthings") continue;
-    const role = ROLES[`${entry.entity_id.split(".")[0]}.${entry.translation_key}`];
+    if (entry.device_id !== deviceId) continue;
+    const role = roleOf(entry);
     const stateObj = hass.states[entry.entity_id];
     if (role && stateObj && !ents[role]) ents[role] = stateObj;
   }
-  const kind =
-    ents.machineState?.entity_id && hass.entities[ents.machineState.entity_id].translation_key.startsWith("dryer")
-      ? "dryer"
-      : ents.cycle && hass.entities[ents.cycle.entity_id].translation_key === "dryer_cycle"
-        ? "dryer"
-        : "washer";
-  const locale = (hass.locale?.language || hass.language || "en").toLowerCase();
-  const lang = locale.startsWith("it") ? "it" : locale.startsWith("fr") ? "fr" : "en";
+  return ents;
+}
+
+function detectKind(hass, ents) {
+  if (isOven(ents)) return "oven";
+  const keys = Object.values(ents).map((s) => hass.entities[s.entity_id].translation_key);
+  return keys.some((k) => k.startsWith("dryer_")) ? "dryer" : "washer";
+}
+
+const parentOf = (hass, id) => hass.devices?.[id]?.via_device_id;
+const isOven = (ents) => !!(ents.ovenState || ents.setpoint);
+
+// What the card shows: one appliance, or an oven with one or two cavities.
+// LocalThings makes a device of each cavity, the lower one linked to the main.
+function readAppliances(hass, config) {
+  let mainId = resolveDevice(hass, config);
+  const own = collectEntities(hass, mainId);
+  if (!isOven(own)) return [readAppliance(hass, config, mainId, own)];
+
+  const parentId = parentOf(hass, mainId);
+  if (parentId && isOven(collectEntities(hass, parentId))) mainId = parentId;
+  const mainEnts = collectEntities(hass, mainId);
+  const main = readAppliance(hass, config, mainId, mainEnts);
+  main.name = main.name.replace(/ Main oven$/, "");
+
+  const others = Object.keys(hass.devices || {})
+    .filter((id) => id !== mainId && parentOf(hass, id) === mainId)
+    .map((id) => [id, collectEntities(hass, id)])
+    .filter(([, ents]) => isOven(ents))
+    .map(([id, ents]) => {
+      // Only the main device has these, but they concern the whole oven.
+      for (const role of ["remote", "childLock", "door", "lamp", "sound"]) ents[role] ??= mainEnts[role];
+      return readAppliance(hass, config, id, ents);
+    });
+  // Without its divider the oven is a single cavity, driven by the main device,
+  // though the lower one keeps offering modes. Never hide a cavity that cooks.
+  const usable = others.filter((c) => c.active || (isKnown(c.ents.divider) ? c.ents.divider.state === "on" : c.available));
+  const cavities = [main, ...usable];
+  if (cavities.length > 1)
+    cavities.forEach((c, i) => {
+      c.cavity = cavities.length > 2 ? String(i + 1) : c.t(i ? "lower" : "upper");
+      c.name = main.name;
+    });
+  return cavities;
+}
+
+// The cavity to show first: the one that cooks and ends first, then the one
+// that just finished, then any that answers.
+function leadingCavity(cavities) {
+  const byEnd = (x, y) => (x.remainingMin ?? Infinity) - (y.remainingMin ?? Infinity) || 0;
+  return (
+    cavities.filter((c) => c.active).sort(byEnd)[0] ||
+    cavities.find((c) => c.finished) ||
+    cavities.find((c) => c.available) ||
+    cavities[0]
+  );
+}
+
+// Snapshot of a device: role -> state object, plus derived status.
+function readAppliance(hass, config, deviceId, ents) {
+  const device = deviceId ? hass.devices?.[deviceId] : undefined;
+  const kind = detectKind(hass, ents);
+  const lang = languageOf(hass);
   const t = (k) => I18N[lang][k] ?? I18N.en[k] ?? k;
 
-  const machine = ents.machineState?.state;
-  const job = ents.jobState?.state;
+  const machine = MACHINE_STATES[ents.machineState?.state] ?? ents.machineState?.state;
+  const job = (kind === "oven" ? ents.ovenState : ents.jobState)?.state;
+  const buttons = !!(ents.startButton || ents.stopButton);
+  const jobDone = job === "finish" || job === "finished";
   const available = machine !== undefined && machine !== "unavailable";
-  const running = machine === "run";
+  const running =
+    // LocalThings appliances can keep "active" for a while after the end.
+    (machine === "run" && !(buttons && jobDone)) ||
+    // An oven started without a timer cooks while its machine state is idle.
+    (kind === "oven" && machine === "stop" && ["preheat", "cooking"].includes(job));
   const paused = machine === "pause";
   const active = running || paused;
-  const delayed = job === "delay_wash";
+  const delayed = job === "delay_wash" || job === "delaywash";
   const phases = PHASES[kind];
   const phaseIndex = active ? phases.findIndex((p) => p.states.includes(job)) : -1;
-  const finished = !active && (job === "finish" || job === "finished");
+  const finished = !active && jobDone;
 
   let remainingMin = null;
   let endsAt = null;
@@ -182,6 +377,16 @@ function readAppliance(hass, config) {
   if (active && completion && !["unknown", "unavailable"].includes(completion)) {
     endsAt = new Date(completion);
     remainingMin = Math.max(0, Math.round((endsAt - Date.now()) / 60000));
+  } else if (active && isKnown(ents.remaining)) {
+    remainingMin = Math.round(Number(ents.remaining.state));
+  }
+
+  let temperature = "";
+  if (kind === "oven" && active) {
+    const target = isKnown(ents.setpoint) ? formatTemperature(ents.setpoint) : "";
+    // The oven reports 0 for a moment when it has no measurement.
+    const current = isKnown(ents.currentTemp) && Number(ents.currentTemp.state) > 0 ? formatTemperature(ents.currentTemp) : "";
+    temperature = current && target && current !== target ? `${current} → ${target}` : current || target;
   }
 
   let status;
@@ -194,11 +399,39 @@ function readAppliance(hass, config) {
 
   return {
     deviceId, device, ents, kind, lang, t, machine, job, available, running, paused, active,
-    delayed, phases, phaseIndex, finished, remainingMin, endsAt, status,
-    remoteOn: ents.remote ? ents.remote.state === "on" : true,
+    delayed, phases, phaseIndex, finished, remainingMin, endsAt, status, buttons, temperature,
+    // An oven has to be told what to cook before it can start.
+    needsMode: kind === "oven" && !active && !(isKnown(ents.cycle) && ents.cycle.state !== "no_operation"),
+    remoteOn: ents.remote && !config.ignore_remote_control ? ents.remote.state === "on" : true,
+    // A binary sensor of class "lock" is on when unlocked.
+    childLocked: ents.childLock?.state === (ents.childLock?.attributes.device_class === "lock" ? "off" : "on"),
     name: device?.name_by_user || device?.name || t(kind),
   };
 }
+
+// Service call for an operation (run, pause, stop), or null when the appliance
+// cannot do it now. SmartThings has one select, LocalThings one button each.
+function operation(a, option) {
+  if (!a.available) return null;
+  if (!a.buttons) {
+    if (!a.ents.operating || !a.remoteOn) return null;
+    return ["select", "select_option", { entity_id: a.ents.operating.entity_id, option }];
+  }
+  const button = { run: a.ents.startButton, pause: a.ents.pauseButton, stop: a.ents.stopButton }[option];
+  if (!button || button.state === "unavailable") return null;
+  // LocalThings stops an oven, washer or dryer without remote control.
+  if (option !== "stop" && !a.remoteOn) return null;
+  // The oven button starts a new cook, it does not resume one.
+  if (option === "run" && a.kind === "oven" && (a.active || a.needsMode)) return null;
+  return ["button", "press", { entity_id: button.entity_id }];
+}
+
+function formatTemperature(stateObj) {
+  return `${Math.round(Number(stateObj.state))} ${stateObj.attributes.unit_of_measurement || "°C"}`;
+}
+
+const minutesPerUnit = (stateObj) => (stateObj.attributes.unit_of_measurement === "h" ? 60 : 1);
+const toMinutes = (stateObj) => Math.round((Number(stateObj.state) || 0) * minutesPerUnit(stateObj));
 
 function formatDuration(min) {
   if (min == null) return "";
@@ -218,6 +451,8 @@ function optionLabel(hass, role, stateObj, option) {
     else if (role === "spin") label = `${option} rpm`;
     else if (role === "dryingTime") label = option === "0" ? "Auto" : `${option} min`;
   }
+  const mode = role === "cycle" && label === option && OVEN_MODES[option.replace(/^(Upper|Lower) /, "")];
+  if (mode) label = mode[languageOf(hass)];
   return label;
 }
 
@@ -234,16 +469,16 @@ class SmartThingsLaundryCard extends HTMLElement {
   static getConfigForm() {
     return {
       schema: [
-        { name: "device_id", required: true, selector: { device: { integration: "smartthings" } } },
+        { name: "device_id", required: true, selector: { device: { filter: [{ integration: "smartthings" }, { integration: "localthings" }] } } },
         { name: "name", selector: { text: {} } },
+        { name: "ignore_remote_control", selector: { boolean: {} } },
       ],
     };
   }
 
   static getStubConfig(hass) {
-    const entry = Object.values(hass.entities || {}).find(
-      (e) => e.platform === "smartthings" && ["washer_machine_state", "dryer_machine_state"].includes(e.translation_key),
-    );
+    // The cycle or mode select tells these apart from other Samsung appliances.
+    const entry = Object.values(hass.entities || {}).find((e) => roleOf(e) === "cycle");
     return { device_id: entry?.device_id || "" };
   }
 
@@ -281,10 +516,21 @@ class SmartThingsLaundryCard extends HTMLElement {
 
   _render() {
     if (!this._config) return;
-    const a = readAppliance(this._hass, this._config);
-    const sig = JSON.stringify([
-      a.name, a.status, a.remainingMin, a.phaseIndex, a.active, a.running, a.remoteOn, a.available, this._config.name,
-    ]);
+    const cavities = readAppliances(this._hass, this._config);
+    const a = leadingCavity(cavities);
+    const active = cavities.filter((c) => c.active);
+    // Two cavities cooking: one short text each, and no shared button.
+    const secondary =
+      active.length > 1
+        ? active.map((c) => `${c.cavity} ${c.remainingMin != null ? formatDuration(c.remainingMin) : c.status}`).join(" · ")
+        : [(a.active || a.finished) && a.cavity, a.status, a.active && formatDuration(a.remainingMin), a.temperature].filter(Boolean).join(" · ");
+    const toggle = active.length === 1 ? operation(a, a.running ? "pause" : "run") : null;
+    const running = active.some((c) => c.running);
+    // One group of phase segments per cooking cavity.
+    const bars = active
+      .map((c) => `<div class="bar">${c.phases.map((_, i) => `<span class="seg ${i < c.phaseIndex ? "done" : i === c.phaseIndex ? "now" : ""}"></span>`).join("")}</div>`)
+      .join("");
+    const sig = JSON.stringify([a.name, a.kind, secondary, active.length, running, a.running, toggle, bars, this._config.name]);
     if (sig === this._sig) return;
     this._sig = sig;
     if (!this.shadowRoot) {
@@ -292,11 +538,6 @@ class SmartThingsLaundryCard extends HTMLElement {
       this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
     }
     const name = this._config.name || a.name;
-    const secondary = a.active && a.remainingMin != null ? `${a.status} · ${formatDuration(a.remainingMin)}` : a.status;
-    const canToggle = a.available && a.remoteOn && a.active && a.ents.operating;
-    const segments = a.phases
-      .map((_, i) => `<span class="seg ${i < a.phaseIndex ? "done" : i === a.phaseIndex ? "now" : ""}"></span>`)
-      .join("");
     this.shadowRoot.innerHTML = `
       <style>
         ${SHARED_CSS}
@@ -310,7 +551,8 @@ class SmartThingsLaundryCard extends HTMLElement {
         .info { flex: 1; min-width: 0; }
         .name { font-weight: 500; font-size: 14px; line-height: 20px; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .state { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .bar { display: ${a.active ? "flex" : "none"}; gap: 3px; margin-top: 4px; }
+        .bars { display: ${active.length ? "flex" : "none"}; gap: 10px; margin-top: 4px; }
+        .bar { flex: 1; display: flex; gap: 3px; }
         .seg { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--secondary-text-color) 25%, transparent); }
         .seg.done { background: var(--accent); }
         .seg.now { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
@@ -319,13 +561,13 @@ class SmartThingsLaundryCard extends HTMLElement {
       </style>
       <ha-card>
         <div class="row">
-          <div class="icon ${a.active ? "on" : ""} ${a.running ? "running" : ""}"><ha-icon icon="${ICON[a.kind]}"></ha-icon></div>
+          <div class="icon ${active.length ? "on" : ""} ${running ? "running" : ""}"><ha-icon icon="${ICON[a.kind]}"></ha-icon></div>
           <div class="info">
             <div class="name">${esc(name)}</div>
             <div class="state">${esc(secondary)}</div>
-            <div class="bar">${segments}</div>
+            <div class="bars">${bars}</div>
           </div>
-          ${canToggle ? `<button class="action" data-action="toggle" title="${esc(a.running ? a.t("pause") : a.t("resume"))}"><ha-icon icon="${a.running ? "mdi:pause" : "mdi:play"}"></ha-icon></button>` : ""}
+          ${toggle ? `<button class="action" data-action="toggle" title="${esc(a.running ? a.t("pause") : a.t("resume"))}"><ha-icon icon="${a.running ? "mdi:pause" : "mdi:play"}"></ha-icon></button>` : ""}
         </div>
       </ha-card>`;
   }
@@ -334,11 +576,9 @@ class SmartThingsLaundryCard extends HTMLElement {
     const action = ev.target.closest("[data-action]")?.dataset.action;
     if (action === "toggle") {
       ev.stopPropagation();
-      const a = readAppliance(this._hass, this._config);
-      this._hass.callService("select", "select_option", {
-        entity_id: a.ents.operating.entity_id,
-        option: a.running ? "pause" : "run",
-      });
+      const a = leadingCavity(readAppliances(this._hass, this._config));
+      const call = operation(a, a.running ? "pause" : "run");
+      if (call) this._hass.callService(...call);
       return;
     }
     this._openDialog();
@@ -400,10 +640,14 @@ class SmartThingsLaundryDialog extends HTMLElement {
 
   _render(force = false) {
     if (!this._hass || !this.config) return;
-    const a = readAppliance(this._hass, this.config);
+    const cavities = readAppliances(this._hass, this.config);
+    const a = this._current(cavities);
     const sig = JSON.stringify([
-      Object.values(a.ents).map((s) => [s.entity_id, s.state, s.attributes.options]),
-      this._open, this._busy, this._error, a.remainingMin,
+      a.deviceId, cavities.map((c) => [c.cavity, c.remainingMin]),
+      cavities.flatMap((c) => Object.values(c.ents)).map((s) => [
+        s.entity_id, s.state, s.attributes.options, s.attributes.min, s.attributes.max, s.attributes.course_supported,
+      ]),
+      this._open, this._busy, this._error,
     ]);
     if (!force && sig === this._sig) return;
     this._sig = sig;
@@ -417,14 +661,37 @@ class SmartThingsLaundryDialog extends HTMLElement {
     const name = this.config.name || a.name;
     this._shell.setAttribute("aria-label", name);
     const scroll = this.shadowRoot.querySelector(".content")?.scrollTop ?? 0;
-    this._shell.innerHTML = this._template(a, name);
+    this._shell.innerHTML = this._template(a, name, cavities);
     this.shadowRoot.querySelector(".content").scrollTop = scroll;
   }
 
-  _template(a, name) {
+  // The cavity on screen. It stays the same while the dialog is open, unless
+  // the user picks another one or it goes away with the divider.
+  _current(cavities) {
+    const a = cavities.find((c) => c.deviceId === this._cavityId) || leadingCavity(cavities);
+    if (this._cavityId && a.deviceId !== this._cavityId) this._open = this._error = null;
+    this._cavityId = a.deviceId;
+    return a;
+  }
+
+  _tabs(a, cavities) {
+    if (cavities.length < 2) return "";
+    return `<div class="tabs" role="tablist">${cavities
+      .map(
+        (c) => `
+        <button class="tab ${c === a ? "sel" : ""} ${c.active ? "active" : ""}" role="tab" aria-selected="${c === a}" data-action="cavity" data-value="${esc(c.deviceId)}">
+          <span>${esc(c.cavity)}</span><small>${esc(c.active && c.remainingMin != null ? formatDuration(c.remainingMin) : c.status)}</small>
+        </button>`,
+      )
+      .join("")}</div>`;
+  }
+
+  _template(a, name, cavities) {
     const { t } = a;
     const locked = a.active || !a.available;
-    const ctlDisabled = !a.available || !a.remoteOn || !a.ents.operating;
+    // LocalThings accepts cycle changes without remote control on some models,
+    // and reports the refusal on the others.
+    const cycleLocked = locked || (!a.buttons && !a.remoteOn);
     return `
         <div class="header">
           <button class="icon-btn" data-action="close" title="${esc(t("close"))}"><ha-icon icon="mdi:close"></ha-icon></button>
@@ -434,16 +701,19 @@ class SmartThingsLaundryDialog extends HTMLElement {
           </div>
           ${a.deviceId ? `<button class="icon-btn" data-action="device" title="${esc(t("device"))}"><ha-icon icon="mdi:cog-outline"></ha-icon></button>` : ""}
         </div>
+        ${this._tabs(a, cavities)}
         <div class="content">
           ${this._hero(a)}
           ${a.active ? this._stepper(a) : ""}
           <div class="controls">
-            ${this._controlButtons(a, ctlDisabled)}
+            ${this._controlButtons(a)}
           </div>
-          ${a.available && !a.remoteOn ? `<div class="banner"><ha-icon icon="mdi:remote-off"></ha-icon><span>${esc(t("remote_off"))}</span></div>` : ""}
-          ${a.ents.childLock?.state === "on" ? `<div class="banner soft"><ha-icon icon="mdi:lock"></ha-icon><span>${esc(t("child_lock"))}</span></div>` : ""}
+          ${a.available && !a.remoteOn ? `<div class="banner"><ha-icon icon="mdi:remote-off"></ha-icon><span>${esc(t(a.active && a.buttons && operation(a, "stop") ? "remote_off_stop" : "remote_off"))}</span></div>` : ""}
+          ${a.available && a.remoteOn && a.needsMode ? `<div class="banner soft"><ha-icon icon="mdi:information-outline"></ha-icon><span>${esc(t("pick_mode"))}</span></div>` : ""}
+          ${a.ents.door?.state === "on" ? `<div class="banner soft"><ha-icon icon="mdi:door-open"></ha-icon><span>${esc(t("door_open"))}</span></div>` : ""}
+          ${a.childLocked ? `<div class="banner soft"><ha-icon icon="mdi:lock"></ha-icon><span>${esc(t("child_lock"))}</span></div>` : ""}
           ${this._error ? `<div class="banner error"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${esc(this._error)}</span></div>` : ""}
-          ${a.ents.cycle ? this._programSection(a, locked || !a.remoteOn) : ""}
+          ${a.ents.cycle ? this._programSection(a, cycleLocked) : ""}
           ${this._optionsSection(a, locked)}
           ${this._suppliesSection(a)}
         </div>`;
@@ -454,7 +724,8 @@ class SmartThingsLaundryDialog extends HTMLElement {
     const r = 88;
     const circ = 2 * Math.PI * r;
     const n = a.phases.length;
-    const gap = 10;
+    // Round caps add the 12 px stroke width to each segment.
+    const gap = 22;
     const segLen = circ / n - gap;
     const arcs = a.phases
       .map((_, i) => {
@@ -477,8 +748,9 @@ class SmartThingsLaundryDialog extends HTMLElement {
         <div class="hero-inner">
           <div class="drum"><ha-icon icon="${ICON[a.kind]}"></ha-icon></div>
           <div class="big">${esc(big)}</div>
-          <div class="small">${esc(a.active ? a.status : small)}</div>
-          ${a.active && small ? `<div class="small muted">${esc(small)}</div>` : ""}
+          <div class="small">${esc(a.active && big !== a.status ? a.status : small)}</div>
+          ${a.temperature ? `<div class="small">${esc(a.temperature)}</div>` : ""}
+          ${a.active && small && big !== a.status ? `<div class="small muted">${esc(small)}</div>` : ""}
         </div>
       </div>`;
   }
@@ -492,28 +764,33 @@ class SmartThingsLaundryDialog extends HTMLElement {
       .join('<div class="step-line"></div>')}</div>`;
   }
 
-  _controlButtons(a, disabled) {
+  _controlButtons(a) {
     const { t } = a;
     const busy = (k) => (this._busy === k ? " busy" : "");
+    const cavityLabel = (label) => (a.cavity ? `${label} · ${a.cavity}` : label);
     const main = a.running
       ? { opt: "pause", icon: "mdi:pause", label: t("pause") }
       : { opt: "run", icon: "mdi:play", label: a.paused ? t("resume") : t("start") };
-    return `
-      <button class="ctl primary${busy(main.opt)}" data-action="operate" data-option="${main.opt}" ${disabled ? "disabled" : ""}>
-        <ha-icon icon="${main.icon}"></ha-icon><span>${esc(main.label)}</span>
-      </button>
-      <button class="ctl${busy("stop")}" data-action="operate" data-option="stop" ${disabled || !a.active ? "disabled" : ""}>
-        <ha-icon icon="mdi:stop"></ha-icon><span>${esc(t("stop"))}</span>
+    // An oven without a pause button only offers stop while it cooks.
+    const showMain = !(a.kind === "oven" && a.active && !a.ents.pauseButton);
+    const mainButton = `
+      <button class="ctl primary${busy(main.opt)}" data-action="operate" data-option="${main.opt}" ${operation(a, main.opt) ? "" : "disabled"}>
+        <ha-icon icon="${main.icon}"></ha-icon><span>${esc(cavityLabel(main.label))}</span>
+      </button>`;
+    return `${showMain ? mainButton : ""}
+      <button class="ctl${showMain ? "" : " primary"}${busy("stop")}" data-action="operate" data-option="stop" ${a.active && operation(a, "stop") ? "" : "disabled"}>
+        <ha-icon icon="mdi:stop"></ha-icon><span>${esc(cavityLabel(t("stop")))}</span>
       </button>`;
   }
 
   _programSection(a, locked) {
     const s = a.ents.cycle;
-    const options = s.attributes.options || [];
+    // no_operation is the idle state of an oven, not a mode it accepts.
+    const options = (s.attributes.options || []).filter((o) => o !== "no_operation");
     const open = this._open === "cycle" && !locked;
     return `
       <div class="section">
-        <div class="section-title">${esc(a.t("program"))}${locked && a.active ? `<span class="hint">${esc(a.t("locked_running"))}</span>` : ""}</div>
+        <div class="section-title">${esc(a.t(a.kind === "oven" ? "mode" : "program"))}${locked && a.active ? `<span class="hint">${esc(a.t("locked_running"))}</span>` : ""}</div>
         <button class="select-row ${open ? "open" : ""}" data-action="expand" data-role="cycle" ${locked ? "disabled" : ""}>
           <ha-icon icon="mdi:tune-variant"></ha-icon>
           <span class="grow">${esc(optionLabel(this._hass, "cycle", s, s.state))}</span>
@@ -541,13 +818,12 @@ class SmartThingsLaundryDialog extends HTMLElement {
         const s = a.ents[tile.role];
         const domain = s.entity_id.split(".")[0];
         const unavailable = s.state === "unavailable";
-        // Supply amounts can change mid-cycle, cycle options cannot.
-        const disabled = unavailable || (locked && !["detergentAmount", "softenerAmount"].includes(tile.role));
+        const live = a.available && LIVE_ROLES.includes(tile.role);
+        const disabled = unavailable || (locked && !live) || s.attributes.course_supported === false;
         const isOn = domain === "switch" && s.state === "on";
         let value;
         if (domain === "switch") value = isOn ? "On" : "Off";
-        else if (tile.role === "delayEnd") value = Number(s.state) > 0 ? formatDuration(Number(s.state)) : a.t("off");
-        else if (domain === "number") value = s.state;
+        else if (domain === "number") value = this._numberLabel(a, tile.role, s);
         else value = unavailable ? "-" : optionLabel(this._hass, tile.role, s, s.state);
         const open = this._open === tile.role && !disabled;
         if (open) panel = this._optionPanel(a, tile, s);
@@ -570,22 +846,45 @@ class SmartThingsLaundryDialog extends HTMLElement {
   _optionPanel(a, tile, s) {
     const domain = s.entity_id.split(".")[0];
     if (domain === "select") return this._pills(a, tile.role, s, s.attributes.options || []);
-    const min = Number(s.attributes.min ?? 0);
-    const max = Number(s.attributes.max ?? 100);
-    const step = tile.role === "delayEnd" ? DELAY_STEP : Number(s.attributes.step ?? 1);
-    const value = Number(s.state) || 0;
-    const shown =
-      tile.role === "delayEnd"
-        ? value > 0
-          ? `${a.t("in")} ${formatDuration(value)}`
-          : a.t("off")
-        : String(value);
+    // Work in display units: minutes for durations, the entity's own otherwise.
+    const factor = DURATION_STEPS[tile.role] ? minutesPerUnit(s) : 1;
+    const step = DURATION_STEPS[tile.role] ?? Number(s.attributes.step ?? 1);
+    const min = Number(s.attributes.min ?? 0) * factor;
+    const max = Number(s.attributes.max ?? 100) * factor;
+    const known = isKnown(s);
+    const unit = s.attributes.unit_of_measurement;
+    const value = DURATION_STEPS[tile.role] ? toMinutes(s) : Number(s.state) || 0;
+    const clamp = (v) => Math.min(max, Math.max(min, v));
+    // Snap to the step: the appliance can report a value between two of them.
+    // An unset setpoint starts from a usual temperature, not from the minimum.
+    const start = clamp(unit === "°F" ? 350 : 180);
+    const down = !known && tile.role === "setpoint" ? start : clamp((Math.ceil(value / step) - 1) * step);
+    const up = !known && tile.role === "setpoint" ? start : clamp((Math.floor(value / step) + 1) * step);
+    const presets = { setpoint: SETPOINT_PRESETS[unit], cookTime: COOK_TIME_PRESETS }[tile.role] || [];
+    const presetLabel = (v) => (tile.role === "setpoint" ? `${v} ${unit}` : formatDuration(v));
+    const label = this._numberLabel(a, tile.role, s);
+    const shown = ["delayEnd", "delayStart"].includes(tile.role) && value > 0 ? `${a.t("in")} ${label}` : label;
+    const attrs = (v) => `data-action="number" data-role="${tile.role}" data-value="${v / factor}"`;
+    const pills = presets
+      .filter((v) => v >= min && v <= max)
+      .map((v) => `<button class="pill ${known && v === value ? "sel" : ""}" ${attrs(v)}>${esc(presetLabel(v))}</button>`)
+      .join("");
     return `
       <div class="stepper-ctl">
-        <button class="round" data-action="number" data-role="${tile.role}" data-value="${Math.max(min, value - step)}" ${value <= min ? "disabled" : ""}><ha-icon icon="mdi:minus"></ha-icon></button>
+        <button class="round" ${attrs(down)} ${known && value <= min ? "disabled" : ""}><ha-icon icon="mdi:minus"></ha-icon></button>
         <div class="num">${esc(shown)}</div>
-        <button class="round" data-action="number" data-role="${tile.role}" data-value="${Math.min(max, value + step)}" ${value >= max ? "disabled" : ""}><ha-icon icon="mdi:plus"></ha-icon></button>
-      </div>`;
+        <button class="round" ${attrs(up)} ${known && value >= max ? "disabled" : ""}><ha-icon icon="mdi:plus"></ha-icon></button>
+      </div>
+      ${pills ? `<div class="pills center">${pills}</div>` : ""}`;
+  }
+
+  _numberLabel(a, role, s) {
+    if (!isKnown(s)) return "-";
+    if (role === "setpoint") return formatTemperature(s);
+    if (!DURATION_STEPS[role]) return s.state;
+    const min = toMinutes(s);
+    if (min > 0) return formatDuration(min);
+    return a.t(role === "cookTime" ? "no_timer" : "off");
   }
 
   _suppliesSection(a) {
@@ -600,7 +899,8 @@ class SmartThingsLaundryDialog extends HTMLElement {
         <div class="chips">${items
           .map(([role, icon]) => {
             const s = a.ents[role];
-            const warn = ["empty", "less"].includes(s.state);
+            // LocalThings has a problem sensor: on means low.
+            const warn = ["empty", "less", "on"].includes(s.state);
             const label = this._hass.formatEntityState ? this._hass.formatEntityState(s) : s.state;
             return `<div class="chip ${warn ? "warn" : ""}"><ha-icon icon="${warn ? "mdi:alert" : icon}"></ha-icon>${esc(a.t(role))}: ${esc(label)}</div>`;
           })
@@ -624,7 +924,7 @@ class SmartThingsLaundryDialog extends HTMLElement {
   _onClick(ev) {
     const el = ev.target.closest("[data-action]");
     if (!el || el.disabled) return;
-    const a = readAppliance(this._hass, this.config);
+    const a = this._current(readAppliances(this._hass, this.config));
     const { action, role, option, value } = el.dataset;
     switch (action) {
       case "close":
@@ -636,7 +936,16 @@ class SmartThingsLaundryDialog extends HTMLElement {
         window.dispatchEvent(new CustomEvent("location-changed"));
         break;
       case "operate":
-        this._call(option, "select", "select_option", { entity_id: a.ents.operating.entity_id, option });
+        {
+          const call = operation(a, option);
+          if (call) this._call(option, ...call);
+        }
+        break;
+      case "cavity":
+        this._cavityId = value;
+        this._open = this._error = this._busy = null;
+        this._render(true);
+        this.shadowRoot.querySelector(".content").scrollTop = 0;
         break;
       case "expand":
         this._open = this._open === role ? null : role;
@@ -677,6 +986,12 @@ const DIALOG_CSS = `
   .icon-btn:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
   .content { overflow-y: auto; padding: 0 24px 24px; }
 
+  .tabs { display: flex; gap: 4px; margin: 8px 24px 4px; padding: 4px; border-radius: 20px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
+  .tab { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; font-size: 14px; line-height: 20px; font-weight: 500; }
+  .tab small { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--secondary-text-color); }
+  .tab.active small { color: var(--accent); }
+  .tab.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
   .hero { position: relative; width: 240px; max-width: 70vw; aspect-ratio: 1; margin: 8px auto 12px; }
   .hero svg { width: 100%; height: 100%; }
   .arc { fill: none; stroke-width: 12; stroke-linecap: round; stroke: color-mix(in srgb, var(--secondary-text-color) 18%, transparent); transition: stroke .3s; }
@@ -706,7 +1021,8 @@ const DIALOG_CSS = `
     font-size: 15px; font-weight: 500; background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); transition: background .15s, opacity .15s; }
   .ctl.primary { background: var(--accent); color: var(--text-primary-color, #fff); }
   .ctl:not(:disabled):hover { filter: brightness(1.08); }
-  .ctl:disabled { opacity: .38; }
+  .ctl:disabled { opacity: .5; }
+  .ctl.primary:disabled { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); color: var(--primary-text-color); }
 
   .busy { pointer-events: none; animation: pulse 1s ease-in-out infinite; }
   .banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; margin-bottom: 12px; border-radius: 12px; font-size: 13px; line-height: 18px;
@@ -730,6 +1046,7 @@ const DIALOG_CSS = `
 
   .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .pills.wide { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+  .pills.center { justify-content: center; }
   .pill { padding: 8px 14px; min-height: 36px; border-radius: 18px; font-size: 13px; text-align: center;
     border: 1px solid var(--divider-color, rgba(0,0,0,.12)); }
   .pill:hover { background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
@@ -766,8 +1083,8 @@ customElements.define("smartthings-laundry-dialog", SmartThingsLaundryDialog);
 window.customCards = window.customCards || [];
 window.customCards.push({
   type: "smartthings-laundry-card",
-  name: "Lavatrice e asciugatrice (SmartThings)",
-  description: "Samsung washer and dryer with a more-info style control dialog.",
+  name: "Samsung washer, dryer and oven (SmartThings / LocalThings)",
+  description: "Samsung washer, dryer and oven with a more-info style control dialog.",
   preview: false,
 });
 
