@@ -11,7 +11,7 @@ customElements.define("ha-icon", class extends HTMLElement{connectedCallback(){t
 </script>
 <script type="module" src="../smartthings-laundry-card.js"></script>
 </head><body>
-<div id="w"></div><div id="d"></div><div id="lw"></div><div id="lo"></div>
+<div id="w"></div><div id="d"></div><div id="lw"></div><div id="lo"></div><div id="dw"></div><div id="cm"></div>
 <script type="module">
 const now=Date.now();
 function st(id,state,attrs={}){return {entity_id:id,state,attributes:attrs}}
@@ -64,16 +64,39 @@ addLocal("LL","binary_sensor.ll_div","divider","on");
 addLocal("LO","switch.lo_lamp","lamp","off");addLocal("LO","switch.lo_sound","sound","off");addLocal("LO","switch.lo_fp","fast_preheat","off");
 addLocal("LO","binary_sensor.lo_door","door_open","off",{device_class:"door"});
 addLocal("LO","binary_sensor.lo_rc","remote_control","on");addLocal("LO","binary_sensor.lo_cl","child_lock","on",{device_class:"lock"});
+// Home Connect Local dishwasher washing, and coffee machine brewing. As on the
+// real ones, the selected program is unavailable while a program runs.
+const addHC=(dev,id,tk,state,attrs)=>add(dev,id,tk,state,attrs,"homeconnect_ws");
+const DISH=["favorite_001",...["auto2","eco50","intensiv70","machinecare","prerinse","quick45","quick65"].map(p=>"dishcare_dishwasher_program_"+p)];
+const CUP=["beverage_cappuccino","beverage_coffee","beverage_espresso","beverage_espressodoppio","beverage_espressomacchiato","beverage_hotwater","beverage_lattemacchiato","beverage_milkfroth","beverage_ristretto","cleaningmodes_applianceoffrinsing","cleaningmodes_descale","coffeeworld_americano","coffeeworld_flatwhite"].map(p=>"consumerproducts_coffeemaker_program_"+p);
+for (const [d,opts,cur,phase] of [["DW",DISH,DISH[1],"mainwash"],["CM",CUP,CUP[0],"milkfroth"]]) {
+  const p=d.toLowerCase(), coffee=d==="CM";
+  addHC(d,`sensor.${p}_op`,"sensor_operation_state","run");addHC(d,`sensor.${p}_ph`,coffee?"sensor_coffeemaker_process_phase":"sensor_program_phase",phase);
+  addHC(d,`sensor.${p}_ap`,"sensor_active_program",cur);addHC(d,`select.${p}_sp`,"select_program","unavailable",{options:opts});
+  addHC(d,`sensor.${p}_pr`,"sensor_program_progress",coffee?"62.0":"34.0",{unit_of_measurement:"%"});
+  addHC(d,`sensor.${p}_ps`,"sensor_power_state","on");addHC(d,`switch.${p}_pw`,"switch_power_state","on");
+  for (const [b,st] of [["start","unavailable"],["abort","unknown"],...(coffee?[["pause","unavailable"],["resume","unavailable"]]:[])]) addHC(d,`button.${p}_${b}`,`button_${b}_program`,st);
+}
+addHC("DW","sensor.dw_rt","sensor_remaining_program_time","1.65",{unit_of_measurement:"h"});addHC("DW","sensor.dw_si","sensor_start_in","0.0",{unit_of_measurement:"h"});
+addHC("DW","binary_sensor.dw_door","binary_sensor_door_state","off",{device_class:"door"});
+for (const [k,v] of [["vario_speed_plus","off"],["intensiv_zone","on"],["hygiene_plus","off"],["extra_dry_option","off"],["silence_on_demand","off"]]) addHC("DW",`switch.dw_${k}`,`switch_${k}`,v);
+addHC("DW","sensor.dw_ra","sensor_rinse_aid","full");addHC("DW","sensor.dw_salt","sensor_salt","nearly_empty");
+addHC("CM","select.cm_bean","select_bean_amount","strong",{options:["mild","normal","strong","verystrong","doubleshot","coffeeground"]});
+addHC("CM","select.cm_temp","select_coffee_temperature","94c",{options:["90c","94c","95c"]});
+addHC("CM","number.cm_fill","number_fill_quantity","160",{min:80,max:200,step:40,unit_of_measurement:"mL"});
+addHC("CM","switch.cm_multi","switch_multiple_beverages","off");addHC("CM","switch.cm_cup","switch_cup_warmer","unavailable");addHC("CM","switch.cm_lock","switch_child_lock","off",{device_class:"switch"});
+addHC("CM","binary_sensor.cm_beans","binary_sensor_bean_container_empty","off",{device_class:"problem"});addHC("CM","sensor.cm_tray","sensor_drip_tray","ok");
+addHC("CM","binary_sensor.cm_door","binary_sensor_coffeemaker_door","off",{device_class:"door"});
 const lang=new URLSearchParams(location.search).get("lang")||"it";
-const hass={states:S,entities:E,devices:{W:{name:"Lavatrice"},D:{name:"Asciugatrice"},LW:{name:"Machine à laver"},LO:{name:"Samsung Oven Main oven"},LL:{name:"Samsung Oven Lower oven",via_device_id:"LO"}},language:lang,locale:{language:lang},
+const hass={states:S,entities:E,devices:{W:{name:"Lavatrice"},D:{name:"Asciugatrice"},LW:{name:"Machine à laver"},LO:{name:"Samsung Oven Main oven"},LL:{name:"Samsung Oven Lower oven",via_device_id:"LO"},DW:{name:"Dishwasher",model:"Dishwasher"},CM:{name:"Coffee machine",model:"CoffeeMaker"}},language:lang,locale:{language:lang},
  // As in Home Assistant, a state without a translation comes back raw.
  formatEntityState:(s,v)=>{const o=v??s.state; return /^[a-z_]+$/.test(o)?o.replace(/_/g," "):o},
  callService:async(d,sv,data)=>{console.log("CALL",d,sv,JSON.stringify(data)); if(data.entity_id==="select.d_op") throw new Error("Can only be updated when remote control is enabled");
-   const s=S[data.entity_id]; if(sv==="select_option") s.state=data.option; if(sv==="set_value") s.state=String(data.value); if(sv==="toggle") s.state=s.state==="on"?"off":"on";
+   const s=S[data.entity_id]; if(sv==="select_option") s.state=data.option; if(sv==="set_value") s.state=String(data.value); if(sv==="turn_on") s.state="on"; if(sv==="toggle") s.state=s.state==="on"?"off":"on";
    if(data.entity_id==="select.w_op") S["sensor.w_ms"].state=data.option;
    window.refresh();}};
 window.S=S; window.E=E; window.refresh=()=>{const h={...hass,states:{...S}}; window.cards.forEach(c=>c.hass=h);};
 await customElements.whenDefined("smartthings-laundry-card");
 window.cards=[];
-for (const [el,dev] of [["w","W"],["d","D"],["lw","LW"],["lo","LO"]]) {const c=document.createElement("smartthings-laundry-card");c.setConfig({device_id:dev});c.hass=hass;document.getElementById(el).appendChild(c);cards.push(c);}
+for (const [el,dev] of [["w","W"],["d","D"],["lw","LW"],["lo","LO"],["dw","DW"],["cm","CM"]]) {const c=document.createElement("smartthings-laundry-card");c.setConfig({device_id:dev});c.hass=hass;document.getElementById(el).appendChild(c);cards.push(c);}
 </script></body></html>
